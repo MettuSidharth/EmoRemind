@@ -12,7 +12,7 @@ Instead of a standard, rigid to-do list, EmoRemind adapts to *how you feel*, off
 - **Emotion Logging & Insights**: Tag your moods upon task completion. The app tracks your emotional trends and displays them on an intuitive Insights Dashboard.
 - **Voice Interactivity**: Features native Text-to-Speech integration (`expo-speech`), allowing the AI companion to speak to you in English, Hindi, and Hinglish.
 - **Excuse Engine**: Thinking about skipping a task? Tell the AI why, and it will respond empathetically (or strictly, depending on the persona) to keep you on track.
-- **Zero-Latency Architecture**: All data (tasks, settings, emotion logs) is managed via a secure, local-first architecture using `AsyncStorage` for maximum speed and privacy.
+- **Local task storage**: Tasks, preferences, and mood logs are stored with AsyncStorage. Task saves work offline. AsyncStorage is not encrypted.
 - **Premium UI/UX**: Designed with a custom "Warm Stone & Amber" dark theme, fluid micro-animations, and a highly responsive file-based routing system (`expo-router`).
 
 ---
@@ -42,8 +42,8 @@ Follow these steps to run the project locally on your machine.
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/<YOUR-USERNAME>/emo-remind.git
-   cd emo-remind
+   git clone https://github.com/MettuSidharth/EmoRemind.git
+   cd EmoRemind
    ```
 
 2. **Install dependencies**
@@ -51,23 +51,35 @@ Follow these steps to run the project locally on your machine.
    npm install
    ```
 
-3. **Set up Environment Variables**
-   Create a `.env` file in the root directory and add your Gemini API Key:
-   ```env
-   EXPO_PUBLIC_GEMINI_API_KEY=your_gemini_api_key_here
-   ```
-
-4. **Start the Development Server**
+3. **Start the development server**
    ```bash
    npx expo start
    ```
+   You don't need an API key to save, complete, or reopen tasks.
 
-5. **Run the App**
+4. **Run the app**
    - Press `a` to open in Android Emulator
    - Press `i` to open in iOS Simulator
    - Or scan the QR code using the **Expo Go** app on your physical mobile device.
 
 ---
+
+## Reliability and testing
+
+Saving, completing, and deleting tasks updates the local list only after the
+write succeeds. Overlapping changes are queued so one save cannot erase another.
+An unreadable record is left intact instead of being written over.
+
+Run the storage tests with Node.js 24:
+
+```bash
+node --test tests/taskPersistence.test.mts
+```
+
+The optional cloud companion is a prototype. Do not embed a private API key in
+an Expo client build. If cloud AI is configured, prompts can contain task titles
+or mood context. Task times and Snooze are labels/status in this version; they
+do not schedule an operating-system notification.
 
 ## 📊 Live Working & Architecture Overview
 
@@ -81,7 +93,7 @@ As you complete tasks and log your emotions, the Insights screen generates local
 This dedicated module handles all prompt engineering and API calls to the Gemini model. It is fully persona-aware. For example, if you set the persona to "Strict Coach," the AI service injects that context into the prompt before asking Gemini to generate a response about your snoozed task.
 
 ### 4. Local State Management (`store/`)
-To ensure the app works instantly without network latency (aside from AI calls), the `taskStore.ts` and `settingsStore.ts` wrap `AsyncStorage`. This ensures that your tasks, preferences, and name are instantly loaded the moment the app opens.
+`taskStore.ts` and `settingsStore.ts` use AsyncStorage to reload tasks and preferences from the device when the app opens.
 
 ---
 

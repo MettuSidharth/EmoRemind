@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   SafeAreaView, Platform, Modal, TextInput, ActivityIndicator,
-  Animated,
+  Animated, Alert,
 } from "react-native";
 import {
   Sparkles, Mic, Check, X, Clock, RefreshCw,
@@ -55,6 +55,10 @@ function personaContext(persona: string) {
 
 export default function HomeScreen() {
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskLoadState, setTaskLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [savingTask, setSavingTask] = useState(false);
+  const [addError, setAddError] = useState("");
+  const addingTask = useRef(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [message, setMessage] = useState("");
   const [loadingMsg, setLoadingMsg] = useState(true);
@@ -119,31 +123,60 @@ export default function HomeScreen() {
     setLoadingMsg(false);
   }, [speak]);
 
+  async function reloadTasks() {
+    setTaskLoadState("loading");
+    try {
+      setTasks(await loadTasks());
+      setTaskLoadState("ready");
+    } catch {
+      setTaskLoadState("error");
+    }
+  }
+
   useEffect(() => {
-    (async () => {
-      const [saved, s] = await Promise.all([loadTasks(), loadSettings()]);
-      setTasks(saved);
+    void reloadTasks();
+    void loadSettings().then((s) => {
       setSettings(s);
       setVoiceOn(s.voiceOn);
-    })();
-    refreshMessage();
+    });
+    void refreshMessage();
   }, []);
 
   async function handleAddTask() {
-    if (!newTitle.trim()) return;
-    const task = await addTask({
-      title: newTitle.trim(),
-      category: newCategory,
-      time: newTime.trim() || "—",
-    });
-    setTasks((prev) => [...prev, task]);
-    setNewTitle(""); setNewTime(""); setNewCategory("Personal");
-    setShowAdd(false);
-    refreshMessage(`User added task "${task.title}". Say something motivating.`);
+    if (!newTitle.trim() || addingTask.current || taskLoadState !== "ready") return;
+    addingTask.current = true;
+    setSavingTask(true);
+    setAddError("");
+    try {
+      const task = await addTask({
+        title: newTitle.trim(),
+        category: newCategory,
+        time: newTime.trim() || "—",
+      });
+      setTasks((prev) => [...prev, task]);
+      setNewTitle(""); setNewTime(""); setNewCategory("Personal");
+      setShowAdd(false);
+      void refreshMessage(`User added task "${task.title}". Say something motivating.`);
+    } catch {
+      setAddError("Couldn't save this task. Your draft is still here. Try again.");
+    } finally {
+      addingTask.current = false;
+      setSavingTask(false);
+    }
+  }
+
+  async function persistTaskChange(change: () => Promise<void>) {
+    try {
+      await change();
+      return true;
+    } catch {
+      Alert.alert("Couldn't update task", "The change wasn't saved. Please try again.");
+      return false;
+    }
   }
 
   async function handleDone(task: Task) {
-    await updateTaskStatus(task.id, "done");
+    if (!await persistTaskChange(() => updateTaskStatus(task.id, "done"))) return;
     setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, status: "done" } : t));
     setCompletedTask(task);
     setShowMoodPick(true);
@@ -152,7 +185,13 @@ export default function HomeScreen() {
   async function submitMood(mood: string) {
     if (!completedTask) return;
     setShowMoodPick(false);
-    await logEmotion({ taskId: completedTask.id, emotion: mood, note: "", timestamp: new Date().toISOString() });
+    try {
+      await logEmotion({ taskId: completedTask.id, emotion: mood, note: "", timestamp: new Date().toISOString() });
+    } catch {
+      Alert.alert("Couldn't save mood", "The task is complete. Please try logging the mood again.");
+      setShowMoodPick(true);
+      return;
+    }
     const msg = await generateCompletionCelebration(completedTask.title, completedTask.category);
     setCelebration(msg);
     setShowCelebration(true);
@@ -167,9 +206,13 @@ export default function HomeScreen() {
   }
 
   async function submitExcuse() {
-    if (!excuseTask) return;
+    if (!excuseTask || loadingExcuse) return;
     setLoadingExcuse(true);
-    await updateTaskStatus(excuseTask.id, "skipped");
+    const task = excuseTask;
+    if (!await persistTaskChange(() => updateTaskStatus(task.id, "skipped"))) {
+      setLoadingExcuse(false);
+      return;
+    }
     setTasks((prev) => prev.map((t) => t.id === excuseTask.id ? { ...t, status: "skipped" } : t));
     const response = await generateExcuseResponse(
       excuseText || "I just don't feel like it right now.",
@@ -183,13 +226,13 @@ export default function HomeScreen() {
   }
 
   async function handleSnooze(task: Task) {
-    await updateTaskStatus(task.id, "snoozed");
+    if (!await persistTaskChange(() => updateTaskStatus(task.id, "snoozed"))) return;
     setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, status: "snoozed" } : t));
     refreshMessage(`User snoozed "${task.title}". Acknowledge but keep them motivated.`);
   }
 
   async function handleDelete(task: Task) {
-    await deleteTask(task.id);
+    if (!await persistTaskChange(() => deleteTask(task.id))) return;
     setTasks((prev) => prev.filter((t) => t.id !== task.id));
   }
 
@@ -255,7 +298,13 @@ export default function HomeScreen() {
         {/* Pending Tasks */}
         <View style={styles.tasksSection}>
           <Text style={styles.sectionTitle}>TODAY'S TASKS</Text>
-          {pendingTasks.length === 0 && (
+          {taskLoadState === "loading" && <ActivityIndicator accessibilityLabel="Loading saved tasks" />}
+          {taskLoadState === "error" && (
+            <TouchableOpacity accessibilityRole="button" style={styles.emptyState} onPress={reloadTasks}>
+              <Text style={styles.emptyText}>Couldn't load saved tasks. Tap to retry.</Text>
+            </TouchableOpacity>
+          )}
+          {taskLoadState === "ready" && pendingTasks.length === 0 && (
             <View style={styles.emptyState}>
               <Text style={styles.emptyText}>No pending tasks — tap + to add one 👇</Text>
             </View>
@@ -319,7 +368,8 @@ export default function HomeScreen() {
       </ScrollView>
 
       {/* FAB */}
-      <TouchableOpacity style={styles.fab} onPress={() => setShowAdd(true)}>
+      <TouchableOpacity accessibilityLabel="Add task" style={styles.fab}
+        disabled={taskLoadState !== "ready"} onPress={() => { setAddError(""); setShowAdd(true); }}>
         <Plus size={24} color={theme.colors.background} />
       </TouchableOpacity>
 
@@ -340,8 +390,11 @@ export default function HomeScreen() {
                 ))}
               </View>
             </ScrollView>
-            <TouchableOpacity style={styles.primaryBtn} onPress={handleAddTask}><Text style={styles.primaryBtnText}>Save Task</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowAdd(false)}><Text style={styles.cancelBtnText}>Cancel</Text></TouchableOpacity>
+            {addError ? <Text accessibilityRole="alert" style={styles.emptyText}>{addError}</Text> : null}
+            <TouchableOpacity style={styles.primaryBtn} disabled={savingTask || !newTitle.trim()} onPress={handleAddTask}>
+              <Text style={styles.primaryBtnText}>{savingTask ? "Saving…" : "Save Task"}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.cancelBtn} disabled={savingTask} onPress={() => setShowAdd(false)}><Text style={styles.cancelBtnText}>Cancel</Text></TouchableOpacity>
           </View>
         </View>
       </Modal>

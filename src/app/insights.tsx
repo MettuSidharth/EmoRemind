@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
+import { useFocusEffect } from "expo-router";
 import {
   View, Text, StyleSheet, ScrollView, SafeAreaView,
   Platform, TouchableOpacity,
@@ -32,13 +33,33 @@ export default function InsightsScreen() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [logs, setLogs] = useState<EmotionLog[]>([]);
 
-  useEffect(() => {
-    (async () => {
-      const [t, l] = await Promise.all([loadTasks(), loadEmotionLogs()]);
-      setTasks(t);
-      setLogs(l);
-    })();
-  }, []);
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setState("loading");
+    Promise.all([loadTasks(), loadEmotionLogs()]).then(([savedTasks, savedLogs]) => {
+      if (!active) return;
+      setTasks(savedTasks);
+      setLogs(savedLogs);
+      setState("ready");
+    }).catch(() => {
+      if (active) setState("error");
+    });
+    return () => { active = false; };
+  }, []));
+
+  if (state !== "ready") {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.container}>
+          <Text style={styles.subHeader}>
+            {state === "loading" ? "Loading insights…" : "Couldn't load insights. Return to this tab to retry."}
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const done = tasks.filter((t) => t.status === "done");
   const skipped = tasks.filter((t) => t.status === "skipped");
