@@ -14,11 +14,13 @@ import {
   generateCompletionCelebration,
 } from "../services/aiService";
 import {
-  loadTasks, addTask, updateTaskStatus, deleteTask, logEmotion,
+  loadTasks, addTask, updateTaskStatus, deleteTask, snoozeTask, logEmotion,
   type Task,
 } from "../store/taskStore";
 import { loadSettings, type Settings } from "../store/settingsStore";
 import * as Speech from "expo-speech";
+import { nextReminder, snoozedUntil } from "../services/reminderTime";
+import { scheduleTaskReminder, cancelTaskReminder, cleanUpTaskReminders } from "../services/taskNotifications";
 
 const CATEGORIES = ["Fitness", "Study", "Work", "Family", "Personal", "Health"];
 
@@ -58,6 +60,7 @@ export default function HomeScreen() {
   const [taskLoadState, setTaskLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [savingTask, setSavingTask] = useState(false);
   const [addError, setAddError] = useState("");
+  const [reminderNotice, setReminderNotice] = useState("");
   const addingTask = useRef(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [message, setMessage] = useState("");
@@ -126,8 +129,10 @@ export default function HomeScreen() {
   async function reloadTasks() {
     setTaskLoadState("loading");
     try {
-      setTasks(await loadTasks());
+      const saved = await loadTasks();
+      setTasks(saved);
       setTaskLoadState("ready");
+      void cleanUpTaskReminders(saved).catch(() => undefined);
     } catch {
       setTaskLoadState("error");
     }
@@ -144,6 +149,13 @@ export default function HomeScreen() {
 
   async function handleAddTask() {
     if (!newTitle.trim() || addingTask.current || taskLoadState !== "ready") return;
+    let due: Date | null;
+    try {
+      due = nextReminder(newTime);
+    } catch {
+      setAddError("Enter a time like 7:00 AM or 19:00, or leave it blank.");
+      return;
+    }
     addingTask.current = true;
     setSavingTask(true);
     setAddError("");
@@ -152,10 +164,12 @@ export default function HomeScreen() {
         title: newTitle.trim(),
         category: newCategory,
         time: newTime.trim() || "—",
+        remindAt: due?.toISOString(),
       });
       setTasks((prev) => [...prev, task]);
       setNewTitle(""); setNewTime(""); setNewCategory("Personal");
       setShowAdd(false);
+      if (due) void showReminderResult(task);
       void refreshMessage(`User added task "${task.title}". Say something motivating.`);
     } catch {
       setAddError("Couldn't save this task. Your draft is still here. Try again.");
@@ -163,6 +177,18 @@ export default function HomeScreen() {
       addingTask.current = false;
       setSavingTask(false);
     }
+  }
+
+  async function showReminderResult(task: Task) {
+    const result = await scheduleTaskReminder(task);
+    if (result === "scheduled") setReminderNotice("Reminder scheduled on this device.");
+    if (result === "unsupported") setReminderNotice("Task saved. Device alerts are not available on the web.");
+    if (result === "denied") setReminderNotice("Task saved. Enable notifications in device settings to receive alerts.");
+    if (result === "unavailable") setReminderNotice("Task saved, but the device couldn't schedule an alert.");
+  }
+
+  function stopReminder(id: string) {
+    void cancelTaskReminder(id).catch(() => setReminderNotice("Couldn't cancel the device alert. Reopening the app will retry."));
   }
 
   async function persistTaskChange(change: () => Promise<void>) {
@@ -178,6 +204,7 @@ export default function HomeScreen() {
   async function handleDone(task: Task) {
     if (!await persistTaskChange(() => updateTaskStatus(task.id, "done"))) return;
     setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, status: "done" } : t));
+    stopReminder(task.id);
     setCompletedTask(task);
     setShowMoodPick(true);
   }
@@ -214,6 +241,7 @@ export default function HomeScreen() {
       return;
     }
     setTasks((prev) => prev.map((t) => t.id === excuseTask.id ? { ...t, status: "skipped" } : t));
+    stopReminder(task.id);
     const response = await generateExcuseResponse(
       excuseText || "I just don't feel like it right now.",
       excuseTask.title,
@@ -226,13 +254,20 @@ export default function HomeScreen() {
   }
 
   async function handleSnooze(task: Task) {
-    if (!await persistTaskChange(() => updateTaskStatus(task.id, "snoozed"))) return;
-    setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, status: "snoozed" } : t));
-    refreshMessage(`User snoozed "${task.title}". Acknowledge but keep them motivated.`);
+    try {
+      const updated = await snoozeTask(task.id, snoozedUntil());
+      if (!updated) return;
+      setTasks((prev) => prev.map((t) => t.id === task.id ? updated : t));
+      void showReminderResult(updated);
+      void refreshMessage(`User snoozed "${task.title}". Acknowledge but keep them motivated.`);
+    } catch {
+      Alert.alert("Couldn't snooze task", "The change wasn't saved. Please try again.");
+    }
   }
 
   async function handleDelete(task: Task) {
     if (!await persistTaskChange(() => deleteTask(task.id))) return;
+    stopReminder(task.id);
     setTasks((prev) => prev.filter((t) => t.id !== task.id));
   }
 
@@ -297,7 +332,8 @@ export default function HomeScreen() {
 
         {/* Pending Tasks */}
         <View style={styles.tasksSection}>
-          <Text style={styles.sectionTitle}>TODAY'S TASKS</Text>
+          <Text style={styles.sectionTitle}>YOUR TASKS</Text>
+          {reminderNotice ? <Text accessibilityRole="alert" style={styles.emptyText}>{reminderNotice}</Text> : null}
           {taskLoadState === "loading" && <ActivityIndicator accessibilityLabel="Loading saved tasks" />}
           {taskLoadState === "error" && (
             <TouchableOpacity accessibilityRole="button" style={styles.emptyState} onPress={reloadTasks}>
@@ -319,12 +355,16 @@ export default function HomeScreen() {
                     <View style={[styles.badge, { borderColor: categoryColors[task.category] ?? theme.colors.primary }]}>
                       <Text style={[styles.badgeText, { color: categoryColors[task.category] ?? theme.colors.primary }]}>{task.category}</Text>
                     </View>
-                    {task.time !== "—" && <Text style={styles.taskTime}>🕒 {task.time}</Text>}
+                    {task.remindAt
+                      ? <Text style={styles.taskTime}>🕒 {new Date(task.remindAt).toLocaleString(undefined, {
+                          weekday: "short", hour: "numeric", minute: "2-digit",
+                        })}</Text>
+                      : task.time !== "—" && <Text style={styles.taskTime}>🕒 {task.time}</Text>}
                     {task.status === "snoozed" && <Text style={styles.snoozedTag}>snoozed</Text>}
                   </View>
                 </View>
                 <View style={styles.taskActions}>
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => handleSnooze(task)}>
+                  <TouchableOpacity style={styles.actionBtn} accessibilityLabel="Snooze for 10 minutes" onPress={() => handleSnooze(task)}>
                     <Clock size={15} color={theme.colors.mutedForeground} />
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.actionBtn} onPress={() => handleSkip(task)}>

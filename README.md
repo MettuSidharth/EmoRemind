@@ -73,13 +73,16 @@ An unreadable record is left intact instead of being written over.
 Run the storage tests with Node.js 24:
 
 ```bash
-node --test tests/taskPersistence.test.mts
+node --test tests/*.test.mts
 ```
 
 The optional cloud companion is a prototype. Do not embed a private API key in
 an Expo client build. If cloud AI is configured, prompts can contain task titles
-or mood context. Task times and Snooze are labels/status in this version; they
-do not schedule an operating-system notification.
+or mood context. Timed tasks schedule one local device notification at the next occurrence of the
+entered time. Snooze replaces the alert with a 10-minute delay. Completing,
+skipping, or deleting the task cancels it. Alerts require permission on a
+compatible iOS or Android device; web can still save tasks but cannot show
+device alerts. The app displays a notice when a device alert cannot be scheduled.
 
 ## 📊 Live Working & Architecture Overview
 

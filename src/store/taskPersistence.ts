@@ -5,6 +5,7 @@ export type Task = {
   time: string;
   status: "pending" | "done" | "skipped" | "snoozed";
   createdAt: string;
+  remindAt?: string;
 };
 
 export type EmotionLog = {
@@ -83,9 +84,20 @@ export function createTaskStorage(storage: Storage, now = Date.now) {
 
     updateTaskStatus(id: string, status: Task["status"]): Promise<void> {
       return mutateTasks((tasks) => [
-        tasks.map((task) => task.id === id ? { ...task, status } : task),
+        tasks.map((task) => task.id === id ? { ...task, status, remindAt: undefined } : task),
         undefined,
       ]);
+    },
+
+    snoozeTask(id: string, until: Date): Promise<Task | undefined> {
+      return mutateTasks((tasks) => {
+        const existing = tasks.find((task) => task.id === id);
+        if (!existing || (existing.status !== "pending" && existing.status !== "snoozed")) {
+          return [tasks, undefined];
+        }
+        const task: Task = { ...existing, status: "snoozed", remindAt: until.toISOString() };
+        return [tasks.map((previous) => previous.id === id ? task : previous), task];
+      });
     },
 
     deleteTask(id: string): Promise<void> {

@@ -82,3 +82,15 @@ test("two mood entries are stored without either one being lost", async () => {
   ]);
   assert.deepEqual((await createTaskStorage(disk).loadEmotionLogs()).map(({ emotion }) => emotion), ["Calm", "Tired"]);
 });
+
+test("snooze persists a new alert time and completion clears it", async () => {
+  const disk = makeStorage();
+  const store = createTaskStorage(disk, () => 100);
+  const row = await store.addTask(task("Snooze me"));
+  const until = new Date(10_000);
+  await store.snoozeTask(row.id, until);
+  assert.equal((await createTaskStorage(disk).loadTasks())[0].remindAt, until.toISOString());
+  await store.updateTaskStatus(row.id, "done");
+  assert.equal((await store.loadTasks())[0].remindAt, undefined);
+  assert.equal(await store.snoozeTask(row.id, until), undefined);
+});
