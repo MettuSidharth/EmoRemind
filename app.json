@@ -1,9 +1,7 @@
 {
   "expo": {
     "name": "emo-remind",
-    "extra": {
-      "GEMINI_API_KEY": ""
-    },
+    "extra": {},
     "slug": "emo-remind-v3",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -37,7 +35,8 @@
             "imageWidth": 76
           }
         }
-      ]
+      ],
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": true,

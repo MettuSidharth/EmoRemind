@@ -1,92 +1,39 @@
-# EmoRemind 🧠✨
+# EmoRemind
 
-**EmoRemind** is a cross-platform mobile application built with React Native and Expo that aims to solve productivity issues through emotional regulation. By analyzing your mood and acting as a dynamic, context-aware AI companion, EmoRemind helps you overcome procrastination and stay consistent.
+A local-first React Native / Expo reminder prototype. It grew from the idea that a familiar, encouraging tone can be more meaningful than a generic alarm. Tasks, mood logs and preferences remain in the local app or browser storage; the current companion uses offline text templates and synthetic device speech. This is not therapy, voice cloning, a production alarm clock, or a proven productivity intervention.
 
-Instead of a standard, rigid to-do list, EmoRemind adapts to *how you feel*, offering personalized motivation, tracking your mental wellbeing alongside your tasks, and interacting with you via native Text-to-Speech (TTS).
+## Current implementation
 
----
+- Live task list, category, completion and skip, mood logging and honest local insights.
+- Optional 24-hour reminder time: the next local occurrence. Ten-minute snooze changes the actual due timestamp.
+- Native local notification schedule/cancel adapter with explicit permission/unconfirmed state; done/skip/delete cancel old notifications and reconciliation cleans duplicates and orphans.
+- Browser web demo: foreground-only due reminder banner and speech; does not promise alerts with a closed tab or app.
+- Parent-inspired, friend, coach and mentor speaking styles using synthetic TTS, not cloned voices or verified live AI generation.
+- Serialized persistence and speech cancellation on dismiss, mute, navigation, app background and page exit.
+- 28 automated tests and five deterministic mock stress runs (500 concurrent additions, zero duplicate/orphan mock notifications, zero stale speech starts in 500 cancelled attempts). See [technical audit, architecture, evidence, limitations and interview questions](docs/TECHNICAL_AUDIT.md).
 
-## 🌟 Key Features
+## Run
 
-- **Dynamic AI Companion**: Powered by Gemini API, your virtual companion adopts different personas (The Gentle Friend, The Strict Coach, The Sarcastic Mentor) to match what you need on any given day.
-- **Emotion Logging & Insights**: Tag your moods upon task completion. The app tracks your emotional trends and displays them on an intuitive Insights Dashboard.
-- **Voice Interactivity**: Features native Text-to-Speech integration (`expo-speech`), allowing the AI companion to speak to you in English, Hindi, and Hinglish.
-- **Excuse Engine**: Thinking about skipping a task? Tell the AI why, and it will respond empathetically (or strictly, depending on the persona) to keep you on track.
-- **Zero-Latency Architecture**: All data (tasks, settings, emotion logs) is managed via a secure, local-first architecture using `AsyncStorage` for maximum speed and privacy.
-- **Premium UI/UX**: Designed with a custom "Warm Stone & Amber" dark theme, fluid micro-animations, and a highly responsive file-based routing system (`expo-router`).
+Node.js 24 and npm were used in the cloud verification.
 
----
+```bash
+git clone https://github.com/MettuSidharth/EmoRemind.git
+cd EmoRemind
+npm ci
+npm start
+```
 
-## 🛠 Tech Stack
+Press `w` for web, or use a compatible Expo development build/device for native testing. Some notification capabilities depend on OS and build configuration. Do not put provider API keys into Expo public configuration. No paid AI service is required.
 
-- **Framework**: React Native, Expo
-- **Routing**: Expo Router (File-based navigation)
-- **Language**: TypeScript
-- **AI Integration**: Google Gemini API (`@google/generative-ai`)
-- **Native Modules**: `expo-speech` (Text-to-Speech), `expo-av` (Audio interactions)
-- **State & Storage**: React Hooks (`useState`, `useEffect`), `AsyncStorage`
-- **UI & Icons**: `lucide-react-native`, Custom Animated components
+```bash
+npm test
+npm run typecheck
+npm run eval:reliability
+npx expo export --platform web
+```
 
----
+The portfolio is hosted under its existing `/demos/emoremind` path; set `EMOREMIND_WEB_BASE=/demos/emoremind` before exporting when deploying there. Normal local startup leaves the base path unchanged.
 
-## 🚀 Getting Started
+## Evidence and limits
 
-Follow these steps to run the project locally on your machine.
-
-### Prerequisites
-- Node.js (v18 or higher)
-- npm or yarn
-- Expo Go app on your iOS/Android device (or Android Studio / Xcode for emulators)
-
-### Installation
-
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/<YOUR-USERNAME>/emo-remind.git
-   cd emo-remind
-   ```
-
-2. **Install dependencies**
-   ```bash
-   npm install
-   ```
-
-3. **Set up Environment Variables**
-   Create a `.env` file in the root directory and add your Gemini API Key:
-   ```env
-   EXPO_PUBLIC_GEMINI_API_KEY=your_gemini_api_key_here
-   ```
-
-4. **Start the Development Server**
-   ```bash
-   npx expo start
-   ```
-
-5. **Run the App**
-   - Press `a` to open in Android Emulator
-   - Press `i` to open in iOS Simulator
-   - Or scan the QR code using the **Expo Go** app on your physical mobile device.
-
----
-
-## 📊 Live Working & Architecture Overview
-
-### 1. The Dashboard (`app/index.tsx`)
-The home screen serves as your daily command center. A pulsing AI Orb greets you with a context-aware message. From here, you can add tasks, mark them as completed (triggering the Mood Picker), or hit "Skip" to engage the Excuse Engine.
-
-### 2. The Insights Engine (`app/insights.tsx`)
-As you complete tasks and log your emotions, the Insights screen generates localized visual analytics. It calculates your overall consistency, identifies the emotions you feel most often during productivity (e.g., "Energetic", "Calm", "Stressed"), and breaks down your task categories.
-
-### 3. AI Service Layer (`services/aiService.ts`)
-This dedicated module handles all prompt engineering and API calls to the Gemini model. It is fully persona-aware. For example, if you set the persona to "Strict Coach," the AI service injects that context into the prompt before asking Gemini to generate a response about your snoozed task.
-
-### 4. Local State Management (`store/`)
-To ensure the app works instantly without network latency (aside from AI calls), the `taskStore.ts` and `settingsStore.ts` wrap `AsyncStorage`. This ensures that your tasks, preferences, and name are instantly loaded the moment the app opens.
-
----
-
-## 🤝 Contributing
-Since this is a personal project, direct contributions are not currently active, but feel free to fork the repository, explore the code, and submit Pull Requests if you have exciting ideas!
-
-## 📄 License
-This project is licensed under the MIT License.
+The stress evaluation simulates storage, OS notifications and speech adapters; it measures state consistency, **not actual device delivery**, accuracy of alarms or change in productivity. Native iOS/Android delivery, background behavior, exact timing, restart/reboot, and real speech quality require the physical-device checklist. The app does not perform clinical inference from moods. AI-assisted development and established framework APIs are used; no novelty claim about the underlying notification or speech algorithms.

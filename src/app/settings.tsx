@@ -10,13 +10,15 @@ import { loadSettings, saveSettings, type Settings, type Persona } from "../stor
 const PERSONAS: { key: Persona; label: string; emoji: string; desc: string }[] = [
   { key: "friend", label: "The Gentle Friend", emoji: "🤝", desc: "Warm, empathetic, supportive — never judges you." },
   { key: "coach", label: "The Strict Coach", emoji: "💪", desc: "Direct, tough-love, pushes you hard to deliver results." },
+  { key: "dad", label: "Parent-inspired (Dad)", emoji: "💬", desc: "Firm, caring encouragement; synthetic speech, not a cloned voice." },
+  { key: "mom", label: "Parent-inspired (Mom)", emoji: "🌼", desc: "Warm, gentle encouragement; synthetic speech, not a cloned voice." },
   { key: "mentor", label: "The Sarcastic Mentor", emoji: "😏", desc: "Witty and sarcastic, but always rooting for you." },
 ];
 
 const LANGUAGES: { key: Settings["language"]; label: string }[] = [
-  { key: "auto", label: "Auto-detect" },
+  { key: "auto", label: "Default voice (English)" },
   { key: "en", label: "English" },
-  { key: "hi", label: "Hindi / Hinglish" },
+  { key: "hi", label: "Hindi voice (speech only)" },
 ];
 
 export default function SettingsScreen() {
@@ -27,17 +29,18 @@ export default function SettingsScreen() {
     language: "auto",
   });
   const [nameInput, setNameInput] = useState("");
+  const [error,setError]=useState("");
 
   useEffect(() => {
     loadSettings().then((s) => {
       setSettings(s);
       setNameInput(s.userName);
-    });
+    }).catch(()=>setError("Could not load saved settings."));
   }, []);
 
   async function update(patch: Partial<Settings>) {
-    const updated = await saveSettings(patch);
-    setSettings(updated);
+    try { const updated = await saveSettings(patch);setSettings(updated);setError(""); }
+    catch { setError("Settings could not be saved. Please retry."); }
   }
 
   return (
@@ -45,6 +48,7 @@ export default function SettingsScreen() {
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <Text style={styles.header}>Settings</Text>
         <Text style={styles.subHeader}>Personalise your companion</Text>
+        {!!error && <Text accessibilityRole="alert" style={{color:"#ef9a9a"}}>{error}</Text>}
 
         {/* Name */}
         <View style={styles.section}>
@@ -66,7 +70,7 @@ export default function SettingsScreen() {
 
         {/* AI Persona */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>AI COMPANION PERSONA</Text>
+          <Text style={styles.sectionTitle}>COMPANION PERSONA</Text>
           <View style={styles.card}>
             {PERSONAS.map((p, i) => (
               <TouchableOpacity
@@ -101,8 +105,8 @@ export default function SettingsScreen() {
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                 <Volume2 size={16} color={theme.colors.primary} />
                 <View>
-                  <Text style={styles.switchLabel}>Speak AI Messages</Text>
-                  <Text style={styles.switchDesc}>AI companion reads messages aloud</Text>
+                  <Text style={styles.switchLabel}>Speak companion messages</Text>
+                  <Text style={styles.switchDesc}>Local synthetic speech reads messages aloud</Text>
                 </View>
               </View>
               <Switch
