@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   SafeAreaView, Platform, Modal, TextInput, ActivityIndicator,
-  Animated,
+  Animated, AppState,
 } from "react-native";
 import {
   Sparkles, Mic, Check, X, Clock, RefreshCw,
@@ -14,11 +14,13 @@ import {
   generateCompletionCelebration,
 } from "../services/aiService";
 import {
-  loadTasks, addTask, updateTaskStatus, deleteTask, logEmotion,
+  loadTasks, addTask, updateTaskStatus, deleteTask, logEmotion, snoozeTask, reconcile, claimForegroundAlert,
   type Task,
 } from "../store/taskStore";
-import { loadSettings, type Settings } from "../store/settingsStore";
+import { loadSettings, saveSettings, type Settings } from "../store/settingsStore";
 import * as Speech from "expo-speech";
+import { useFocusEffect } from "expo-router";
+import { createSpeechController } from "../core/speechController";
 
 const CATEGORIES = ["Fitness", "Study", "Work", "Family", "Personal", "Health"];
 
@@ -59,6 +61,17 @@ export default function HomeScreen() {
   const [message, setMessage] = useState("");
   const [loadingMsg, setLoadingMsg] = useState(true);
   const [voiceOn, setVoiceOn] = useState(true);
+  const [errorText,setErrorText]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [dueReminder,setDueReminder]=useState<Task|null>(null);
+  const taskRef=useRef<Task[]>([]);
+  taskRef.current=tasks;
+  const shownDue=useRef(new Set<string>());
+  const settingsRef=useRef<Settings|null>(null);
+  const controller=useRef(createSpeechController({stop:()=>Speech.stop(),speak:(text,opts)=>Speech.speak(text,opts)})).current;
+  const toastTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const voiceOptions=()=>{ const s=settingsRef.current;return {language:s?.language==="hi"?"hi-IN":"en-IN",pitch:s?.persona==="mom"?1.12:s?.persona==="dad"?.88:1,rate:s?.persona==="coach"?1.03:.9}; };
+  const showError=(e:unknown)=>setErrorText(e instanceof Error?e.message:"Could not save reminder. Please retry.");
 
   // Add task modal
   const [showAdd, setShowAdd] = useState(false);
@@ -96,101 +109,125 @@ export default function HomeScreen() {
     Animated.timing(pulseAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
   };
 
-  const speak = useCallback((text: string, currentVoiceOn?: boolean) => {
-    const enabled = currentVoiceOn ?? voiceOn;
-    if (enabled) {
-      Speech.stop();
-      Speech.speak(text, { language: "en-IN", pitch: 1, rate: 0.9 });
+  const speak = useCallback((text:string,token=controller.token())=>{
+    void controller.speak(text,token,voiceOptions()).catch(()=>{});
+  },[controller]);
+
+  const refreshMessage=useCallback(async(situation?:string,persona?:Settings["persona"])=>{
+    const token=controller.token();
+    setLoadingMsg(true);startPulse();
+    try{
+      const s=await loadSettings();
+      if(!controller.isCurrent(token))return;
+      settingsRef.current=s;
+      const msg=await generateAIMessage({situation:situation??"Welcome back",persona:persona??s.persona,userName:s.userName});
+      if(!controller.isCurrent(token))return;
+      setMessage(msg);speak(msg,token);
+    }catch(e){if(controller.isCurrent(token))showError(e);}
+    finally{if(controller.isCurrent(token)){stopPulse();setLoadingMsg(false);}}
+  },[controller,speak]);
+
+  useFocusEffect(useCallback(()=>{
+    let alive=true;
+    controller.activate();
+    const deactivate=()=>{controller.deactivate();stopPulse();if(alive)setLoadingMsg(false);};
+    const subscription=AppState.addEventListener("change",state=>{
+      if(state==="active"){controller.activate();void reconcile().then(t=>{if(alive)setTasks(t)}).catch(e=>{if(alive)showError(e)});}
+      else deactivate();
+    });
+    function visibility(){
+      if(typeof document!=="undefined"&&document.visibilityState==="hidden")deactivate();
+      else if(alive)controller.activate();
     }
-  }, [voiceOn]);
-
-  const refreshMessage = useCallback(async (situation?: string, persona?: string) => {
-    setLoadingMsg(true);
-    startPulse();
-    const s = await loadSettings();
-    const msg = await generateAIMessage({
-      situation: (situation ?? "User just opened the app. Say hi in a warm, short way.") +
-        " " + personaContext(persona ?? s.persona),
-      userName: s.userName,
-    });
-    setMessage(msg);
-    speak(msg);
-    stopPulse();
-    setLoadingMsg(false);
-  }, [speak]);
-
-  useEffect(() => {
-    (async () => {
-      const [saved, s] = await Promise.all([loadTasks(), loadSettings()]);
-      setTasks(saved);
-      setSettings(s);
-      setVoiceOn(s.voiceOn);
+    if(Platform.OS==="web"&&typeof window!=="undefined"){
+      window.addEventListener("pagehide",deactivate);document.addEventListener("visibilitychange",visibility);
+    }
+    (async()=>{
+      try{
+        const [saved,s]=await Promise.all([reconcile(),loadSettings()]);
+        if(!alive)return;
+        setTasks(saved);setSettings(s);settingsRef.current=s;setVoiceOn(s.voiceOn);controller.setEnabled(s.voiceOn);
+        void refreshMessage();
+      }catch(e){if(alive){showError(e);setLoadingMsg(false);try{setTasks(await loadTasks());}catch{}}}
     })();
-    refreshMessage();
-  }, []);
+    // Web alarms are foreground-only. Native OS alerts use the notification adapter.
+    const timer=setInterval(()=>{
+      if(!alive||Platform.OS!=="web"||(typeof document!=="undefined"&&document.visibilityState==="hidden"))return;
+      const due=taskRef.current.find(t=>(t.status==="pending"||t.status==="snoozed")&&t.dueAt&&Date.parse(t.dueAt)<=Date.now()&&t.alertedDueAt!==t.dueAt&&!shownDue.current.has(t.id+":"+t.dueAt));
+      if(due&&due.dueAt){
+        const dueAt=due.dueAt,key=due.id+":"+dueAt;shownDue.current.add(key);
+        void claimForegroundAlert(due.id,dueAt).then(claimed=>{
+          if(!alive||!claimed)return;
+          setTasks(prev=>prev.map(t=>t.id===claimed.id&&t.dueAt===dueAt?claimed:t));
+          if(typeof document==="undefined"||document.visibilityState!=="hidden"){setDueReminder(claimed);speak("Reminder: "+claimed.title);}
+        }).catch(e=>{shownDue.current.delete(key);if(alive)showError(e);});
+      }
+    },1000);
+    return ()=>{
+      alive=false;clearInterval(timer);deactivate();subscription.remove();
+      if(toastTimer.current)clearTimeout(toastTimer.current);
+      if(Platform.OS==="web"&&typeof window!=="undefined"){
+        window.removeEventListener("pagehide",deactivate);document.removeEventListener("visibilitychange",visibility);
+      }
+    };
+  },[controller,refreshMessage,speak]));
 
-  async function handleAddTask() {
-    if (!newTitle.trim()) return;
-    const task = await addTask({
-      title: newTitle.trim(),
-      category: newCategory,
-      time: newTime.trim() || "—",
-    });
-    setTasks((prev) => [...prev, task]);
-    setNewTitle(""); setNewTime(""); setNewCategory("Personal");
-    setShowAdd(false);
-    refreshMessage(`User added task "${task.title}". Say something motivating.`);
+  async function handleAddTask(){
+    if(!newTitle.trim()||busy)return;
+    setBusy(true);setErrorText("");
+    try{
+      const task=await addTask({title:newTitle.trim(),category:newCategory,time:newTime.trim()||"—"});
+      setTasks(prev=>[...prev,task]);
+      setNewTitle("");setNewTime("");setNewCategory("Personal");setShowAdd(false);
+      if(task.scheduleStatus==="failed"||task.scheduleStatus==="pending")setErrorText("Task saved, but the alert is not confirmed. Reopen or retry scheduling.");
+      if(task.scheduleStatus==="denied")setErrorText("Task saved. Notification permission is denied.");
+      void refreshMessage("Task added");
+    }catch(e){showError(e);}finally{setBusy(false);}
   }
-
-  async function handleDone(task: Task) {
-    await updateTaskStatus(task.id, "done");
-    setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, status: "done" } : t));
-    setCompletedTask(task);
-    setShowMoodPick(true);
+  async function handleDone(task:Task){
+    try{
+      controller.stop();setDueReminder(null);
+      const saved=await updateTaskStatus(task.id,"done");
+      setTasks(prev=>prev.map(t=>t.id===saved.id?saved:t));setCompletedTask(saved);setShowMoodPick(true);
+      setErrorText("");
+    }catch(e){showError(e);}
   }
-
-  async function submitMood(mood: string) {
-    if (!completedTask) return;
-    setShowMoodPick(false);
-    await logEmotion({ taskId: completedTask.id, emotion: mood, note: "", timestamp: new Date().toISOString() });
-    const msg = await generateCompletionCelebration(completedTask.title, completedTask.category);
-    setCelebration(msg);
-    setShowCelebration(true);
-    speak(msg);
-    setTimeout(() => setShowCelebration(false), 4000);
-    refreshMessage(`User completed "${completedTask.title}" feeling ${mood}. React specifically.`);
-    setCompletedTask(null);
+  async function submitMood(mood:string){
+    if(!completedTask)return;
+    const token=controller.token();
+    try{
+      await logEmotion({taskId:completedTask.id,emotion:mood,note:"",timestamp:new Date().toISOString()});
+      setShowMoodPick(false);
+      const msg=await generateCompletionCelebration(completedTask.title,completedTask.category);
+      if(!controller.isCurrent(token))return;
+      setCelebration(msg);setShowCelebration(true);speak(msg,token);
+      if(toastTimer.current)clearTimeout(toastTimer.current);
+      toastTimer.current=setTimeout(()=>setShowCelebration(false),4000);
+      setCompletedTask(null);setErrorText("");
+    }catch(e){showError(e);}
   }
-
-  async function handleSkip(task: Task) {
-    setExcuseTask(task); setExcuseText(""); setShowExcuseModal(true);
+  async function handleSkip(task:Task){setExcuseTask(task);setExcuseText("");setShowExcuseModal(true);}
+  async function submitExcuse(){
+    if(!excuseTask||loadingExcuse)return;
+    setLoadingExcuse(true);const token=controller.token();
+    try{
+      const saved=await updateTaskStatus(excuseTask.id,"skipped");
+      setTasks(prev=>prev.map(t=>t.id===saved.id?saved:t));setShowExcuseModal(false);setDueReminder(null);
+      const response=await generateExcuseResponse(excuseText||"Not right now.",excuseTask.title,excuseTask.category);
+      if(controller.isCurrent(token)){setMessage(response);speak(response,token);}
+      setErrorText("");
+    }catch(e){showError(e);}finally{setLoadingExcuse(false);}
   }
-
-  async function submitExcuse() {
-    if (!excuseTask) return;
-    setLoadingExcuse(true);
-    await updateTaskStatus(excuseTask.id, "skipped");
-    setTasks((prev) => prev.map((t) => t.id === excuseTask.id ? { ...t, status: "skipped" } : t));
-    const response = await generateExcuseResponse(
-      excuseText || "I just don't feel like it right now.",
-      excuseTask.title,
-      excuseTask.category
-    );
-    setLoadingExcuse(false);
-    setShowExcuseModal(false);
-    setMessage(response);
-    speak(response);
+  async function handleSnooze(task:Task){
+    try{
+      controller.stop();setDueReminder(null);
+      const saved=await snoozeTask(task.id);
+      setTasks(prev=>prev.map(t=>t.id===saved.id?saved:t));
+      setErrorText(saved.scheduleStatus==="failed"||saved.scheduleStatus==="pending"?"Snoozed, but notification is not confirmed.":saved.scheduleStatus==="denied"?"Snoozed. Notification permission denied.":"");
+    }catch(e){showError(e);}
   }
-
-  async function handleSnooze(task: Task) {
-    await updateTaskStatus(task.id, "snoozed");
-    setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, status: "snoozed" } : t));
-    refreshMessage(`User snoozed "${task.title}". Acknowledge but keep them motivated.`);
-  }
-
-  async function handleDelete(task: Task) {
-    await deleteTask(task.id);
-    setTasks((prev) => prev.filter((t) => t.id !== task.id));
+  async function handleDelete(task:Task){
+    try{controller.stop();setDueReminder(null);await deleteTask(task.id);setTasks(prev=>prev.filter(t=>t.id!==task.id));setErrorText("");}catch(e){showError(e);}
   }
 
   const pendingTasks = tasks.filter((t) => t.status === "pending" || t.status === "snoozed");
@@ -200,6 +237,9 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+        {!!errorText && <Text accessibilityRole="alert" style={{color:"#ef9a9a",marginBottom:12}}>{errorText}</Text>}
+        {dueReminder && <View style={{padding:14,borderWidth:1,borderColor:theme.colors.primary,borderRadius:12,marginBottom:12}}><Text style={{color:theme.colors.foreground,fontWeight:"700"}}>Reminder due: {dueReminder.title}</Text><TouchableOpacity accessibilityRole="button" onPress={()=>{controller.stop();setDueReminder(null);}}><Text style={{color:theme.colors.primary,marginTop:8}}>Dismiss &amp; stop voice</Text></TouchableOpacity></View>}
+
 
         {/* AI Companion Bubble */}
         <View style={styles.companionSection}>
@@ -209,17 +249,19 @@ export default function HomeScreen() {
             </Animated.View>
             <View style={styles.bubbleWrap}>
               <View style={styles.bubbleHeader}>
-                <Text style={styles.bubbleName}>EmoRemind</Text>
+                <Text style={styles.bubbleName}>EmoRemind · offline</Text>
                 <View style={styles.bubbleActions}>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => {
+                  <TouchableOpacity style={styles.iconBtn} onPress={async () => {
                     const next = !voiceOn;
-                    setVoiceOn(next);
-                    if (!next) Speech.stop();
+                    controller.setEnabled(next);setVoiceOn(next);if(!next){stopPulse();setLoadingMsg(false);}
+                    try{const s=await saveSettings({voiceOn:next});settingsRef.current=s;setSettings(s);}
+                    catch(e){controller.setEnabled(voiceOn);setVoiceOn(voiceOn);showError(e);}
                   }}>
                     {voiceOn
                       ? <Volume2 size={13} color={theme.colors.primary} />
                       : <VolumeX size={13} color={theme.colors.mutedForeground} />}
                   </TouchableOpacity>
+                  <TouchableOpacity accessibilityLabel="Stop speaking" style={styles.iconBtn} onPress={()=>{controller.stop();stopPulse();setLoadingMsg(false);}}><X size={13} color={theme.colors.mutedForeground}/></TouchableOpacity>
                   <TouchableOpacity style={styles.iconBtn} onPress={() => refreshMessage()} disabled={loadingMsg}>
                     <RefreshCw size={13} color={loadingMsg ? theme.colors.primary : theme.colors.mutedForeground} />
                   </TouchableOpacity>
@@ -271,7 +313,8 @@ export default function HomeScreen() {
                       <Text style={[styles.badgeText, { color: categoryColors[task.category] ?? theme.colors.primary }]}>{task.category}</Text>
                     </View>
                     {task.time !== "—" && <Text style={styles.taskTime}>🕒 {task.time}</Text>}
-                    {task.status === "snoozed" && <Text style={styles.snoozedTag}>snoozed</Text>}
+                    {task.status === "snoozed" && <Text style={styles.snoozedTag}>snoozed · 10 min</Text>}
+                    {task.dueAt && <Text style={styles.taskTime}>{task.scheduleStatus==="scheduled"?"Scheduled on device":task.scheduleStatus==="foreground-only"?"In-app alert only":task.scheduleStatus==="expired"?"Due":task.scheduleStatus==="denied"?"Permission denied":"Alert unconfirmed"}</Text>}
                   </View>
                 </View>
                 <View style={styles.taskActions}>
@@ -329,7 +372,7 @@ export default function HomeScreen() {
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>New Task</Text>
             <TextInput style={styles.input} placeholder="What do you need to do?" placeholderTextColor={theme.colors.mutedForeground} value={newTitle} onChangeText={setNewTitle} autoFocus />
-            <TextInput style={styles.input} placeholder="Time (e.g. 7:00 AM) — optional" placeholderTextColor={theme.colors.mutedForeground} value={newTime} onChangeText={setNewTime} />
+            <TextInput style={styles.input} placeholder="Time (24h, e.g. 07:30) — optional" placeholderTextColor={theme.colors.mutedForeground} value={newTime} onChangeText={setNewTime} />
             <Text style={styles.inputLabel}>Category</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 20 }}>
               <View style={{ flexDirection: "row", gap: 8 }}>
@@ -340,7 +383,7 @@ export default function HomeScreen() {
                 ))}
               </View>
             </ScrollView>
-            <TouchableOpacity style={styles.primaryBtn} onPress={handleAddTask}><Text style={styles.primaryBtnText}>Save Task</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.primaryBtn} onPress={handleAddTask} disabled={busy}><Text style={styles.primaryBtnText}>{busy?"Saving…":"Save Task"}</Text></TouchableOpacity>
             <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowAdd(false)}><Text style={styles.cancelBtnText}>Cancel</Text></TouchableOpacity>
           </View>
         </View>

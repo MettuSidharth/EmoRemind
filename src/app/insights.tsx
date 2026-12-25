@@ -31,19 +31,18 @@ function StatCard({ icon, label, value, color }: { icon: React.ReactNode; label:
 export default function InsightsScreen() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [logs, setLogs] = useState<EmotionLog[]>([]);
+  const [error,setError]=useState("");
 
   useEffect(() => {
     (async () => {
-      const [t, l] = await Promise.all([loadTasks(), loadEmotionLogs()]);
-      setTasks(t);
-      setLogs(l);
+      try{const [t, l] = await Promise.all([loadTasks(), loadEmotionLogs()]);setTasks(t);setLogs(l);}
+      catch{setError("Could not load saved insight records.");}
     })();
   }, []);
 
   const done = tasks.filter((t) => t.status === "done");
   const skipped = tasks.filter((t) => t.status === "skipped");
   const total = tasks.length;
-  const streak = done.length; // simplified: each done = 1 streak point
   const completionRate = total > 0 ? Math.round((done.length / total) * 100) : 0;
 
   // Category breakdown
@@ -65,14 +64,15 @@ export default function InsightsScreen() {
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <Text style={styles.header}>Your Insights</Text>
+        {!!error && <Text accessibilityRole="alert" style={{color:"#ef9a9a"}}>{error}</Text>}
         <Text style={styles.subHeader}>Here's how you've been doing 📊</Text>
 
         {/* Stats Grid */}
         <View style={styles.statsGrid}>
           <StatCard
             icon={<Flame size={18} color={theme.colors.primary} />}
-            label="Streak"
-            value={`${streak} 🔥`}
+            label="Total tasks"
+            value={total}
             color={theme.colors.primary}
           />
           <StatCard

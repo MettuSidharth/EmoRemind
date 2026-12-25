@@ -1,0 +1,81 @@
+{
+  "source_kind": "deterministic_mock_storage_scheduler_and_speech",
+  "runs": [
+    {
+      "iteration": 1,
+      "submitted": 100,
+      "persisted_after_add": 100,
+      "unique_ids": 100,
+      "completed": 50,
+      "snoozed": 25,
+      "deleted": 25,
+      "final_records": 75,
+      "active_mock_notifications": 25,
+      "orphan_or_duplicate_mock_notifications": 0,
+      "late_speech_attempts": 100,
+      "stale_speech_starts": 0,
+      "elapsed_with_mock_delays_ms": 752
+    },
+    {
+      "iteration": 2,
+      "submitted": 100,
+      "persisted_after_add": 100,
+      "unique_ids": 100,
+      "completed": 50,
+      "snoozed": 25,
+      "deleted": 25,
+      "final_records": 75,
+      "active_mock_notifications": 25,
+      "orphan_or_duplicate_mock_notifications": 0,
+      "late_speech_attempts": 100,
+      "stale_speech_starts": 0,
+      "elapsed_with_mock_delays_ms": 712
+    },
+    {
+      "iteration": 3,
+      "submitted": 100,
+      "persisted_after_add": 100,
+      "unique_ids": 100,
+      "completed": 50,
+      "snoozed": 25,
+      "deleted": 25,
+      "final_records": 75,
+      "active_mock_notifications": 25,
+      "orphan_or_duplicate_mock_notifications": 0,
+      "late_speech_attempts": 100,
+      "stale_speech_starts": 0,
+      "elapsed_with_mock_delays_ms": 706
+    },
+    {
+      "iteration": 4,
+      "submitted": 100,
+      "persisted_after_add": 100,
+      "unique_ids": 100,
+      "completed": 50,
+      "snoozed": 25,
+      "deleted": 25,
+      "final_records": 75,
+      "active_mock_notifications": 25,
+      "orphan_or_duplicate_mock_notifications": 0,
+      "late_speech_attempts": 100,
+      "stale_speech_starts": 0,
+      "elapsed_with_mock_delays_ms": 716
+    },
+    {
+      "iteration": 5,
+      "submitted": 100,
+      "persisted_after_add": 100,
+      "unique_ids": 100,
+      "completed": 50,
+      "snoozed": 25,
+      "deleted": 25,
+      "final_records": 75,
+      "active_mock_notifications": 25,
+      "orphan_or_duplicate_mock_notifications": 0,
+      "late_speech_attempts": 100,
+      "stale_speech_starts": 0,
+      "elapsed_with_mock_delays_ms": 879
+    }
+  ],
+  "limitations": "No physical device, OS notification delivery, human voice quality or real-world productivity outcome measured. Elapsed time uses artificial storage delays."
+}
