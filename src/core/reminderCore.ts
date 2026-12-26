@@ -29,6 +29,13 @@ export function nextLocalDue(input:string,now:Date):string|null{
   if(date.getHours()!==Number(m[1])||date.getMinutes()!==Number(m[2]))throw new Error("That local time does not exist on this date.");
   return date.toISOString();
 }
+/** Present due cards one at a time. Do not claim the next card before the
+ * current one is dismissed; a durable claim otherwise hides it on reload. */
+export function nextUnclaimedReminder(tasks:Task[], nowMs:number, hasActiveCard:boolean, claimInFlight:boolean):Task|undefined{
+  if(hasActiveCard||claimInFlight)return undefined;
+  return tasks.filter(t=>isActive(t)&&t.dueAt&&dateMs(t.dueAt)<=nowMs&&t.alertedDueAt!==t.dueAt)
+    .sort((a,b)=>dateMs(a.dueAt)-dateMs(b.dueAt))[0];
+}
 export function dueLabel(dueAt:string):string{
   return new Date(dueAt).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 }

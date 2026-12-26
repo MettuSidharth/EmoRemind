@@ -21,6 +21,7 @@ import { loadSettings, saveSettings, type Settings } from "../store/settingsStor
 import * as Speech from "expo-speech";
 import { useFocusEffect } from "expo-router";
 import { createSpeechController } from "../core/speechController";
+import { nextUnclaimedReminder } from "../core/reminderCore";
 
 const CATEGORIES = ["Fitness", "Study", "Work", "Family", "Personal", "Health"];
 
@@ -66,7 +67,13 @@ export default function HomeScreen() {
   const [dueReminder,setDueReminder]=useState<Task|null>(null);
   const taskRef=useRef<Task[]>([]);
   taskRef.current=tasks;
-  const shownDue=useRef(new Set<string>());
+  const dueReminderRef=useRef<Task|null>(null);
+  const claimInFlight=useRef(false);
+  const showDue=(task:Task)=>{dueReminderRef.current=task;setDueReminder(task);};
+  const clearDue=(id?:string)=>{
+    if(id&&dueReminderRef.current?.id!==id)return;
+    dueReminderRef.current=null;setDueReminder(null);
+  };
   const settingsRef=useRef<Settings|null>(null);
   const controller=useRef(createSpeechController({stop:()=>Speech.stop(),speak:(text,opts)=>Speech.speak(text,opts)})).current;
   const toastTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -153,14 +160,18 @@ export default function HomeScreen() {
     // Web alarms are foreground-only. Native OS alerts use the notification adapter.
     const timer=setInterval(()=>{
       if(!alive||Platform.OS!=="web"||(typeof document!=="undefined"&&document.visibilityState==="hidden"))return;
-      const due=taskRef.current.find(t=>(t.status==="pending"||t.status==="snoozed")&&t.dueAt&&Date.parse(t.dueAt)<=Date.now()&&t.alertedDueAt!==t.dueAt&&!shownDue.current.has(t.id+":"+t.dueAt));
+      const due=nextUnclaimedReminder(taskRef.current,Date.now(),!!dueReminderRef.current,claimInFlight.current);
       if(due&&due.dueAt){
-        const dueAt=due.dueAt,key=due.id+":"+dueAt;shownDue.current.add(key);
+        const dueAt=due.dueAt;
+        claimInFlight.current=true;
         void claimForegroundAlert(due.id,dueAt).then(claimed=>{
           if(!alive||!claimed)return;
           setTasks(prev=>prev.map(t=>t.id===claimed.id&&t.dueAt===dueAt?claimed:t));
-          if(typeof document==="undefined"||document.visibilityState!=="hidden"){setDueReminder(claimed);speak("Reminder: "+claimed.title);}
-        }).catch(e=>{shownDue.current.delete(key);if(alive)showError(e);});
+          // Hold the banner until dismissed rather than overwriting it with
+          // the next due task. Hidden pages retain the card but don't speak.
+          showDue(claimed);
+          if(typeof document==="undefined"||document.visibilityState!=="hidden")speak("Reminder: "+claimed.title);
+        }).catch(e=>{if(alive)showError(e);}).finally(()=>{claimInFlight.current=false;});
       }
     },1000);
     return ()=>{
@@ -186,8 +197,8 @@ export default function HomeScreen() {
   }
   async function handleDone(task:Task){
     try{
-      controller.stop();setDueReminder(null);
-      const saved=await updateTaskStatus(task.id,"done");
+      controller.stop();
+      const saved=await updateTaskStatus(task.id,"done");clearDue(task.id);
       setTasks(prev=>prev.map(t=>t.id===saved.id?saved:t));setCompletedTask(saved);setShowMoodPick(true);
       setErrorText("");
     }catch(e){showError(e);}
@@ -212,7 +223,7 @@ export default function HomeScreen() {
     setLoadingExcuse(true);const token=controller.token();
     try{
       const saved=await updateTaskStatus(excuseTask.id,"skipped");
-      setTasks(prev=>prev.map(t=>t.id===saved.id?saved:t));setShowExcuseModal(false);setDueReminder(null);
+      setTasks(prev=>prev.map(t=>t.id===saved.id?saved:t));setShowExcuseModal(false);clearDue(excuseTask.id);
       const response=await generateExcuseResponse(excuseText||"Not right now.",excuseTask.title,excuseTask.category);
       if(controller.isCurrent(token)){setMessage(response);speak(response,token);}
       setErrorText("");
@@ -220,25 +231,26 @@ export default function HomeScreen() {
   }
   async function handleSnooze(task:Task){
     try{
-      controller.stop();setDueReminder(null);
-      const saved=await snoozeTask(task.id);
+      controller.stop();
+      const saved=await snoozeTask(task.id);clearDue(task.id);
       setTasks(prev=>prev.map(t=>t.id===saved.id?saved:t));
       setErrorText(saved.scheduleStatus==="failed"||saved.scheduleStatus==="pending"?"Snoozed, but notification is not confirmed.":saved.scheduleStatus==="denied"?"Snoozed. Notification permission denied.":"");
     }catch(e){showError(e);}
   }
   async function handleDelete(task:Task){
-    try{controller.stop();setDueReminder(null);await deleteTask(task.id);setTasks(prev=>prev.filter(t=>t.id!==task.id));setErrorText("");}catch(e){showError(e);}
+    try{controller.stop();await deleteTask(task.id);clearDue(task.id);setTasks(prev=>prev.filter(t=>t.id!==task.id));setErrorText("");}catch(e){showError(e);}
   }
 
   const pendingTasks = tasks.filter((t) => t.status === "pending" || t.status === "snoozed");
   const doneTasks = tasks.filter((t) => t.status === "done");
+  const skippedTasks = tasks.filter((t) => t.status === "skipped");
   const completionPct = tasks.length > 0 ? Math.round((doneTasks.length / tasks.length) * 100) : 0;
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
         {!!errorText && <Text accessibilityRole="alert" style={{color:"#ef9a9a",marginBottom:12}}>{errorText}</Text>}
-        {dueReminder && <View style={{padding:14,borderWidth:1,borderColor:theme.colors.primary,borderRadius:12,marginBottom:12}}><Text style={{color:theme.colors.foreground,fontWeight:"700"}}>Reminder due: {dueReminder.title}</Text><TouchableOpacity accessibilityRole="button" onPress={()=>{controller.stop();setDueReminder(null);}}><Text style={{color:theme.colors.primary,marginTop:8}}>Dismiss &amp; stop voice</Text></TouchableOpacity></View>}
+        {dueReminder && <View style={{padding:14,borderWidth:1,borderColor:theme.colors.primary,borderRadius:12,marginBottom:12}}><Text style={{color:theme.colors.foreground,fontWeight:"700"}}>Reminder due: {dueReminder.title}</Text><TouchableOpacity accessibilityRole="button" onPress={()=>{controller.stop();clearDue();}}><Text style={{color:theme.colors.primary,marginTop:8}}>Dismiss &amp; stop voice</Text></TouchableOpacity></View>}
 
 
         {/* AI Companion Bubble */}
@@ -283,20 +295,20 @@ export default function HomeScreen() {
         {/* Progress */}
         <View style={styles.progressCard}>
           <View style={styles.progressTop}>
-            <Text style={styles.progressLabel}>Today's Progress</Text>
+            <Text style={styles.progressLabel}>Task progress</Text>
             <Text style={styles.progressPct}>{completionPct}%</Text>
           </View>
           <View style={styles.progressBar}>
             <View style={[styles.progressFill, { width: `${completionPct}%` as any }]} />
           </View>
-          <Text style={styles.progressSub}>{doneTasks.length}/{tasks.length} tasks completed · {doneTasks.length} 🔥 streak</Text>
+          <Text style={styles.progressSub}>{doneTasks.length}/{tasks.length} tasks completed · {skippedTasks.length} skipped</Text>
         </View>
 
         <Text style={styles.greeting}>{getGreeting()}</Text>
 
         {/* Pending Tasks */}
         <View style={styles.tasksSection}>
-          <Text style={styles.sectionTitle}>TODAY'S TASKS</Text>
+          <Text style={styles.sectionTitle}>PENDING TASKS</Text>
           {pendingTasks.length === 0 && (
             <View style={styles.emptyState}>
               <Text style={styles.emptyText}>No pending tasks — tap + to add one 👇</Text>
@@ -318,13 +330,13 @@ export default function HomeScreen() {
                   </View>
                 </View>
                 <View style={styles.taskActions}>
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => handleSnooze(task)}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={"Snooze "+task.title} style={styles.actionBtn} onPress={() => handleSnooze(task)}>
                     <Clock size={15} color={theme.colors.mutedForeground} />
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => handleSkip(task)}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={"Skip "+task.title} style={styles.actionBtn} onPress={() => handleSkip(task)}>
                     <X size={15} color={theme.colors.mutedForeground} />
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.actionBtn, styles.doneBtn]} onPress={() => handleDone(task)}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={"Complete "+task.title} style={[styles.actionBtn, styles.doneBtn]} onPress={() => handleDone(task)}>
                     <Check size={15} color={theme.colors.background} />
                   </TouchableOpacity>
                 </View>
@@ -349,7 +361,7 @@ export default function HomeScreen() {
                       </View>
                     </View>
                   </View>
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => handleDelete(task)}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={"Delete "+task.title} style={styles.actionBtn} onPress={() => handleDelete(task)}>
                     <Trash2 size={14} color={theme.colors.mutedForeground} />
                   </TouchableOpacity>
                 </View>
@@ -358,11 +370,23 @@ export default function HomeScreen() {
           </View>
         )}
 
+        {skippedTasks.length > 0 && (
+          <View style={styles.tasksSection}>
+            <Text style={styles.sectionTitle}>SKIPPED TASKS</Text>
+            <View style={styles.tasksList}>{skippedTasks.map(task=>(
+              <View key={task.id} style={styles.taskCard}>
+                <View style={[styles.taskAccent,{backgroundColor:theme.colors.mutedForeground}]} />
+                <View style={styles.taskInfo}><Text style={styles.taskTitle}>{task.title}</Text><Text style={styles.taskTime}>{task.category} · skipped</Text></View>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={"Delete skipped task "+task.title} style={styles.actionBtn} onPress={()=>handleDelete(task)}><Trash2 size={14} color={theme.colors.mutedForeground}/></TouchableOpacity>
+              </View>
+            ))}</View>
+          </View>
+        )}
         <View style={{ height: 100 }} />
       </ScrollView>
 
       {/* FAB */}
-      <TouchableOpacity style={styles.fab} onPress={() => setShowAdd(true)}>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Add task" style={styles.fab} onPress={() => setShowAdd(true)}>
         <Plus size={24} color={theme.colors.background} />
       </TouchableOpacity>
 
